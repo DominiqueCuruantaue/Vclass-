@@ -337,6 +337,57 @@ content.get('/lessons/:chapter_id', async (c) => {
 })
 
 /**
+ * GET /api/content/lesson-counts?chapters=slug1,slug2,...
+ * Nº de lições por capítulo (slug ou UUID) numa só chamada — a árvore
+ * estática do currículo não traz lições, por isso a página da disciplina
+ * usa isto para mostrar os totais. Estudantes só contam 'published'.
+ */
+content.get('/lesson-counts', async (c) => {
+  const user = c.get('user')
+  const { supabase, error } = requireSupabase(c)
+  if (error) return error
+
+  const keys = (c.req.query('chapters') || '')
+    .split(',').map(s => s.trim()).filter(Boolean).slice(0, 200)
+  if (keys.length === 0) return c.json<ApiResponse>({ success: true, data: {} })
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  const uuids = keys.filter(k => UUID_RE.test(k))
+  const slugs = keys.filter(k => !UUID_RE.test(k))
+
+  const chapterRows: { id: string, slug: string | null }[] = []
+  if (slugs.length > 0) {
+    const { data } = await supabase!.from('chapters').select('id, slug').in('slug', slugs)
+    chapterRows.push(...(data || []))
+  }
+  uuids.forEach(id => chapterRows.push({ id, slug: null }))
+
+  const counts: Record<string, number> = {}
+  keys.forEach(k => { counts[k] = 0 })
+  if (chapterRows.length === 0) return c.json<ApiResponse>({ success: true, data: counts })
+
+  let query = supabase!
+    .from('lessons')
+    .select('chapter_id')
+    .in('chapter_id', chapterRows.map(r => r.id))
+  if (user.role === 'student') {
+    query = query.eq('status', 'published')
+  }
+
+  const { data: lessons, error: dbError } = await query
+  if (dbError) {
+    console.error('Get lesson counts error:', dbError)
+    return c.json<ApiResponse>({ success: false, error: 'Failed to fetch lesson counts' }, 500)
+  }
+
+  const byChapterId: Record<string, number> = {}
+  ;(lessons || []).forEach((l: any) => { byChapterId[l.chapter_id] = (byChapterId[l.chapter_id] || 0) + 1 })
+  chapterRows.forEach(r => { counts[r.slug || r.id] = byChapterId[r.id] || 0 })
+
+  return c.json<ApiResponse>({ success: true, data: counts })
+})
+
+/**
  * GET /api/content/lesson/:lesson_id
  */
 content.get('/lesson/:lesson_id', async (c) => {

@@ -464,10 +464,13 @@
                 document.getElementById('stats-bar').classList.remove('hidden');
                 document.getElementById('stat-chapters').textContent = foundChapters.length;
                 const totalLessons = foundChapters.reduce((s, ch) => s + (ch.lessons?.length || 0), 0);
-                document.getElementById('stat-lessons').textContent  = totalLessons || '—';
+                document.getElementById('stat-lessons').textContent  = totalLessons;
 
                 renderSubjectHeader(foundSubject, foundChapters);
                 renderChapters(foundChapters);
+
+                // A árvore estática não traz lições — contar as reais na BD
+                await loadLessonCounts(foundSubject, foundChapters);
 
                 // Auto-expand first chapter
                 if (foundChapters[0]) {
@@ -481,6 +484,27 @@
                 console.warn('Curriculum API error, falling back:', err);
                 await loadFromContentAPI();
             }
+        }
+
+        async function loadLessonCounts(meta, chapters) {
+            try {
+                const token = localStorage.getItem('accessToken') || '';
+                const ids = chapters.map(ch => ch.id).join(',');
+                const r = await fetch(`/api/content/lesson-counts?chapters=${encodeURIComponent(ids)}`, {
+                    headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+                });
+                const d = await r.json();
+                if (!d.success || !d.data) return;
+                chapters.forEach(ch => { ch.lesson_count = d.data[ch.id] || ch.lessons?.length || 0; });
+                const total = chapters.reduce((s, ch) => s + ch.lesson_count, 0);
+                document.getElementById('stat-lessons').textContent = total;
+                renderSubjectHeader(meta, chapters);
+                // Re-renderizar a lista actual (respeita o filtro de trimestre) e
+                // reabrir os painéis que estavam abertos
+                const openIds = [...document.querySelectorAll('.lessons-panel.expanded')].map(p => p.id.replace(/^lessons-/, ''));
+                renderChapters(window._allChaptersFlat || chapters);
+                openIds.forEach(id => toggleChapter(id));
+            } catch (e) { console.warn('loadLessonCounts failed:', e); }
         }
 
         async function loadFromContentAPI() {
