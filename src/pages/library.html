@@ -447,16 +447,13 @@
             switchView('grades');
             renderFeatured([]);
 
-            const countryId = CURRENT_USER?.country_code || '';
+            // Sem país no perfil: mostrar o currículo de Moçambique (onde está o
+            // acervo oficial) e avisar para definir país/classe
+            const countryId = CURRENT_USER?.country_code || 'mz';
             const notice = document.getElementById('grade-notice');
             const grid   = document.getElementById('grade-grid');
 
-            if (!countryId) {
-                notice.classList.remove('hidden');
-                renderUngroupedGradeFallback();
-                return;
-            }
-            notice.classList.add('hidden');
+            notice.classList.toggle('hidden', !!CURRENT_USER?.country_code);
             grid.innerHTML = '<div class="text-center text-gray-400 py-10"><i class="fas fa-spinner fa-spin mr-2"></i>A carregar classes...</div>';
 
             try {
@@ -472,12 +469,6 @@
                 console.warn('showGrades:', e);
                 grid.innerHTML = '<p class="text-center text-gray-400 py-10">Não foi possível carregar as classes do currículo.</p>';
             }
-        }
-
-        function renderUngroupedGradeFallback() {
-            const grid = document.getElementById('grade-grid');
-            grid.innerHTML = '';
-            openGrid('ensino_geral', null);
         }
 
         function renderGradeCards(levels, myGradeId) {
@@ -498,9 +489,20 @@
                         <i class="fas fa-chevron-right text-gray-300"></i>
                     </div>`;
                 }).join('');
+                // Materiais do nível inteiro (ex.: módulos do ensino à distância, que
+                // cobrem várias classes do ciclo) — curriculum_grade_id = id do nível
+                const levelCount = ensinoBooks.filter(b => b.curriculum_grade_id === level.id).length;
+                const levelCard = levelCount ? `<div class="book-card bg-purple-50 rounded-xl shadow-sm p-4 flex items-center justify-between" onclick="openGrid('ensino_geral', '${level.id}')">
+                        <div>
+                            <p class="font-semibold text-gray-900"><i class="fas fa-laptop-house text-purple-500 mr-1"></i>Módulos do Ensino à Distância</p>
+                            <p class="text-xs text-gray-400">${levelCount} livro${levelCount !== 1 ? 's' : ''} &bull; ${level.description || level.name}</p>
+                        </div>
+                        <i class="fas fa-chevron-right text-gray-300"></i>
+                    </div>` : '';
+                const levelTotal = ensinoBooks.filter(b => b.curriculum_grade_id === level.id || grades.some(g => g.id === b.curriculum_grade_id)).length;
                 return `<div>
-                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">${level.name}</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}</div>
+                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">${level.name} <span class="normal-case font-medium text-gray-400">— ${levelTotal} livro${levelTotal !== 1 ? 's' : ''}</span></h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}${levelCard}</div>
                 </div>`;
             }).join('');
 
@@ -510,6 +512,7 @@
         // ── Vista 3: Grelha ───────────────────────────────────────────
         function findGradeName(gradeId) {
             for (const level of (CURRICULUM_LEVELS || [])) {
+                if (level.id === gradeId) return `Ensino à Distância (${level.description || level.name})`;
                 const g = (level.grades || []).find(x => x.id === gradeId);
                 if (g) return g.name;
             }
@@ -817,14 +820,19 @@
         // ── Carregar livros da API ─────────────────────────────────
         async function loadLibrary() {
             try {
-                const res  = await fetch('/api/library?limit=100', {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-                const json = await res.json();
+                // A API devolve no máximo 50 por página — percorrer todas
+                let page = 1, totalPages = 1, books = [];
+                do {
+                    const res  = await fetch(`/api/library?limit=50&page=${page}`, {
+                        headers: { Authorization: `Bearer ${token}` }
+                    });
+                    const json = await res.json();
+                    if (!json.success) throw new Error(json.error || 'Erro na API');
+                    books = books.concat(json.data?.books || []);
+                    totalPages = json.data?.pagination?.totalPages || 1;
+                } while (++page <= totalPages);
 
-                if (!json.success) throw new Error(json.error || 'Erro na API');
-
-                ALL_BOOKS = json.data?.books || [];
+                ALL_BOOKS = books;
                 updateStats(ALL_BOOKS);
                 showCategories();
             } catch (e) {
